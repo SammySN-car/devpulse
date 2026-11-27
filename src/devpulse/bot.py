@@ -1,4 +1,5 @@
 # src/devpulse/bot.py
+"""The bot module is located at src/devpulse/bot.py. It currently contains no implementation logic. Therefore, it does not perform any operations."""
 from __future__ import annotations
 
 import asyncio
