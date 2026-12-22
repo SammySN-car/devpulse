@@ -1,13 +1,15 @@
-# src/devpulse/judge.py
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 
 import httpx
 import psutil
 
 from .models import Item
+
+log = logging.getLogger(__name__)
 
 PROMPT_VERSION = "v3.1"
 OLLAMA_URL = "http://localhost:11434"
@@ -96,10 +98,23 @@ class OllamaJudge:
                     )
                     resp.raise_for_status()
                     return parse_judgment(resp.json()["response"])
-            except (httpx.HTTPError, KeyError, ValueError) as exc:
+            except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
                 last = exc
-        print(f"judge failed for {item.title!r}: {last}")
+        log.warning("judge failed for %r: %s", item.title, last)
         return None
+
+    def health(self) -> str:
+        """One-line judge status: reachable, and whether the configured model is pulled."""
+        try:
+            with httpx.Client(transport=self._transport, timeout=5.0) as client:
+                resp = client.get(f"{self.base_url}/api/tags")
+                resp.raise_for_status()
+                names = {m.get("name") for m in resp.json().get("models", [])}
+        except (httpx.HTTPError, ValueError, AttributeError) as exc:
+            return f"judge unreachable at {self.base_url} ({type(exc).__name__})"
+        if self.model in names:
+            return f"judge ok ({self.model})"
+        return f"judge reachable, model {self.model} not pulled"
 
     def unload(self) -> None:
         with httpx.Client(transport=self._transport, timeout=60.0) as client:
@@ -126,7 +141,11 @@ def batch_judge(
             if free_ram() < guard_mb:
                 skipped = "judge unavailable (free RAM below guard)"
                 break
-            parsed = judge.judge(item)
+            try:
+                parsed = judge.judge(item)
+            except Exception as exc:  # one bad item must not discard the batch
+                log.warning("judge raised for %r: %s", item.title, exc)
+                parsed = None
             if parsed is not None:
                 results.append((item, parsed))
         if skipped is None and not results:
@@ -136,4 +155,4 @@ def batch_judge(
         try:
             judge.unload()
         except Exception as exc:
-            print(f"judge unload failed: {exc}")
+            log.warning("judge unload failed: %s", exc)

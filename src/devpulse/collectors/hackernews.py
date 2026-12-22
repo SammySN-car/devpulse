@@ -1,11 +1,10 @@
-# src/devpulse/collectors/hackernews.py
 from __future__ import annotations
 
 from urllib.parse import urlparse
 
 import httpx
 
-from ..models import Item, utcnow_iso
+from ..models import Item, as_int, utcnow_iso
 
 ALGOLIA = "https://hn.algolia.com/api/v1/search"
 
@@ -25,7 +24,9 @@ def _to_items(data: dict | None) -> list[Item]:
     if not isinstance(data, dict):
         return []
     out = []
-    for hit in data.get("hits", []):
+    for hit in data.get("hits") or []:
+        if not isinstance(hit, dict):
+            continue
         link = hit.get("url") or \
             f"https://news.ycombinator.com/item?id={hit.get('objectID', '')}"
         netloc = urlparse(link).netloc or "(no link)"
@@ -33,7 +34,7 @@ def _to_items(data: dict | None) -> list[Item]:
             url=link,
             title=hit.get("title") or "",
             source="hackernews",
-            engagement=int(hit.get("points") or 0),
+            engagement=as_int(hit.get("points")),
             context=f"link domain: {netloc}",
             fetched_at=utcnow_iso(),
         ))

@@ -1,4 +1,3 @@
-# tests/test_judge.py
 import json
 
 import httpx
@@ -156,3 +155,51 @@ def test_live_judgment_round_trip():
     judge.unload()
     assert 0 <= rel <= 10 and 0 <= qual <= 10
     assert isinstance(verdict, str) and verdict
+
+
+def _tags_judge(handler):
+    return OllamaJudge("qwen2.5:7b", transport=httpx.MockTransport(handler))
+
+
+def test_health_reports_model_present_missing_and_unreachable():
+    ok = _tags_judge(lambda r: httpx.Response(200, json={"models": [{"name": "qwen2.5:7b"}]}))
+    assert ok.health() == "judge ok (qwen2.5:7b)"
+    missing = _tags_judge(lambda r: httpx.Response(200, json={"models": [{"name": "llama3"}]}))
+    assert "not pulled" in missing.health()
+
+    def boom(request):
+        raise httpx.ConnectError("refused")
+
+    assert "unreachable" in _tags_judge(boom).health()
+    assert "unreachable" in _tags_judge(lambda r: httpx.Response(500)).health()
+
+
+def test_judge_treats_non_object_reply_as_failure():
+    # Ollama (or a proxy in front of it) answering with a JSON list used to raise
+    # TypeError out of judge() and abort the whole batch.
+    def handler(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content).get("keep_alive") == 0:
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json=["unexpected"])
+
+    judge = OllamaJudge(model="qwen2.5:7b", transport=httpx.MockTransport(handler))
+    assert judge.judge(_item()) is None
+
+
+def test_batch_keeps_earlier_results_when_one_item_raises():
+    class FlakyJudge:
+        unloaded = False
+
+        def judge(self, item):
+            if item.title == "bad":
+                raise RuntimeError("boom")
+            return (7, 7, "fine")
+
+        def unload(self):
+            FlakyJudge.unloaded = True
+
+    results, skipped = batch_judge([_item("a"), _item("bad"), _item("c")],
+                                   FlakyJudge(), free_ram=lambda: 9999)
+    assert [i.title for i, _ in results] == ["a", "c"]
+    assert skipped is None
+    assert FlakyJudge.unloaded

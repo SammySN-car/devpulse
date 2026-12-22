@@ -1,4 +1,3 @@
-# src/devpulse/models.py
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -26,6 +25,14 @@ class Judgment:
     prompt_version: str
     status: str = "ok"
     judged_at: str = ""
+
+
+def as_int(value: object) -> int:
+    """Best-effort count from an API field; anything unparseable counts as 0."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def utcnow_iso() -> str:

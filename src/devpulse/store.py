@@ -1,4 +1,3 @@
-# src/devpulse/store.py
 from __future__ import annotations
 
 import sqlite3
@@ -37,7 +36,13 @@ CREATE TABLE IF NOT EXISTS digests (
   judged_count INTEGER NOT NULL,
   skipped_reason TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_judgments_judged_at ON judgments(judged_at);
+CREATE INDEX IF NOT EXISTS idx_items_source_fetched ON items(source, fetched_at);
 """
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class Store:
@@ -51,15 +56,22 @@ class Store:
             self.conn.executescript(SCHEMA)
             self.conn.commit()
 
-    def insert_items(self, items: list[Item]) -> None:
+    def insert_items(self, items: list[Item]) -> set[str]:
+        """Insert items not seen before; return the url hashes that were new."""
+        new: set[str] = set()
         with self._lock:
-            self.conn.executemany(
-                "INSERT OR IGNORE INTO items (url_hash, url, title, source, engagement,"
-                " engagement_pct, context, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [(url_hash(i.url), i.url, i.title, i.source, i.engagement,
-                  i.engagement_pct, i.context, i.fetched_at) for i in items],
-            )
+            for i in items:
+                h = url_hash(i.url)
+                cur = self.conn.execute(
+                    "INSERT OR IGNORE INTO items (url_hash, url, title, source, engagement,"
+                    " engagement_pct, context, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (h, i.url, i.title, i.source, i.engagement,
+                     i.engagement_pct, i.context, i.fetched_at),
+                )
+                if cur.rowcount:
+                    new.add(h)
             self.conn.commit()
+        return new
 
     def items_missing_judgment(self) -> list[tuple[str, Item]]:
         with self._lock:
@@ -80,18 +92,16 @@ class Store:
             self.conn.commit()
 
     def judged_rows(self, since_days: int = 7) -> list[tuple[Item, Judgment]]:
-        with self._lock:
-            return self._joined("j.status = 'ok'", since_days)
+        return self._joined("j.status = 'ok'", since_days)
 
     def sleepers(self, since_days: int = 7) -> list[tuple[Item, Judgment]]:
-        with self._lock:
-            return self._joined(
-                "j.status = 'ok' AND j.quality >= ? AND i.engagement_pct <= ?"
-                " AND i.source <> 'github_release'",
-                since_days,
-                params=(SLEEPER_MIN_QUALITY, SLEEPER_MAX_ENGAGEMENT_PCT),
-                order="j.quality * (1.0 - i.engagement_pct) DESC, i.engagement ASC",
-            )
+        return self._joined(
+            "j.status = 'ok' AND j.quality >= ? AND i.engagement_pct <= ?"
+            " AND i.source <> 'github_release'",
+            since_days,
+            params=(SLEEPER_MIN_QUALITY, SLEEPER_MAX_ENGAGEMENT_PCT),
+            order="j.quality * (1.0 - i.engagement_pct) DESC, i.engagement ASC",
+        )
 
     def releases(self, limit: int = 10) -> list[Item]:
         with self._lock:
@@ -101,13 +111,37 @@ class Store:
             ).fetchall()
         return [_item_from_row(r) for r in rows]
 
-    def search(self, term: str) -> list[tuple[Item, Judgment]]:
-        like = f"%{term}%"
+    def search(self, term: str, limit: int | None = None) -> list[tuple[Item, Judgment]]:
+        """Substring match on title/context; `%` and `_` in `term` match literally."""
+        like = f"%{_escape_like(term)}%"
+        return self._joined(
+            "j.status = 'ok' AND (i.title LIKE ? ESCAPE '\\' OR i.context LIKE ? ESCAPE '\\')",
+            since_days=None, params=(like, like), limit=limit,
+        )
+
+    def counts(self) -> dict[str, int]:
         with self._lock:
-            return self._joined(
-                "j.status = 'ok' AND (i.title LIKE ? OR i.context LIKE ?)",
-                since_days=None, params=(like, like),
-            )
+            row = self.conn.execute(
+                "SELECT (SELECT COUNT(*) FROM items) AS items,"
+                " (SELECT COUNT(*) FROM judgments) AS judged"
+            ).fetchone()
+        return {"items": row["items"], "judged": row["judged"],
+                "pending": row["items"] - row["judged"]}
+
+    def prune(self, older_than_days: int) -> int:
+        """Delete items (and their judgments) fetched more than N days ago.
+
+        Returns the number of items removed. Digest history is kept.
+        """
+        cutoff = (datetime.now(UTC) - timedelta(days=older_than_days)).isoformat()
+        with self._lock:
+            self.conn.execute(
+                "DELETE FROM judgments WHERE url_hash IN"
+                " (SELECT url_hash FROM items WHERE fetched_at < ?)", (cutoff,))
+            removed = self.conn.execute(
+                "DELETE FROM items WHERE fetched_at < ?", (cutoff,)).rowcount
+            self.conn.commit()
+        return removed
 
     def last_digest(self) -> tuple | None:
         with self._lock:
@@ -129,7 +163,8 @@ class Store:
             self.conn.commit()
 
     def _joined(self, where: str, since_days: int | None, params: tuple = (),
-                order: str = "j.quality DESC, i.engagement ASC") -> list:
+                order: str = "j.quality DESC, i.engagement ASC",
+                limit: int | None = None) -> list:
         with self._lock:
             sql = (
                 "SELECT i.*, j.relevance, j.quality, j.verdict, j.model, j.prompt_version,"
@@ -142,6 +177,9 @@ class Store:
                 sql += " AND j.judged_at >= ?"
                 args.append(cutoff)
             sql += f" ORDER BY {order}"
+            if limit is not None:
+                sql += " LIMIT ?"
+                args.append(limit)
             rows = self.conn.execute(sql, args).fetchall()
         return [(_item_from_row(r), _judgment_from_row(r)) for r in rows]
 

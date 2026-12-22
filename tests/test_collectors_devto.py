@@ -1,4 +1,3 @@
-# tests/test_collectors_devto.py
 import json
 from pathlib import Path
 
@@ -25,3 +24,15 @@ def test_parses_articles():
 
 def test_returns_empty_on_500():
     assert collect_articles(transport=_transport(500)) == []
+
+
+def test_malformed_article_entries_are_skipped():
+    import httpx
+
+    from devpulse.collectors.devto import collect_articles
+
+    payload = [None, {"url": "https://dev.to/a", "title": "ok",
+                      "public_reactions_count": {"weird": 1}}]
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+    items = collect_articles(transport=transport)
+    assert [(i.title, i.engagement) for i in items] == [("ok", 0)]

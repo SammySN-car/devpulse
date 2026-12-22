@@ -1,4 +1,3 @@
-# tests/test_bot.py
 from datetime import datetime
 
 from devpulse.bot import (
@@ -174,3 +173,129 @@ def test_release_stays_out_of_top_but_appears_in_releases():
     assert release_title in msg
     assert s.items_missing_judgment() == []  # release left the pending state
     assert msg.index("NEW RELEASES") < msg.index(release_title)
+
+
+def test_cmd_dig_validates_topic():
+    s = _store()
+    _seed(s)
+    assert "give a topic" in cmd_dig(s, "   ")
+    assert "too long" in cmd_dig(s, "x" * 101)
+    assert "carol/sleeper" in cmd_dig(s, "  fastapi  ")
+
+
+def test_cmd_status_with_health_adds_store_counts_and_judge_line():
+    s = _store()
+    _seed(s)
+    out = cmd_status(s, judge_health=lambda: "judge ok (m)")
+    assert out.startswith("no digest runs yet")
+    assert "1 items, 1 judged, 0 pending" in out
+    assert out.endswith("judge ok (m)")
+
+
+def test_build_run_digest_prunes_when_retention_set():
+    s = _store()
+    old = Item(url="https://x/old", title="old", source="hackernews", engagement=1,
+               context="c", fetched_at="2020-01-01T00:00:00+00:00")
+    s.insert_items([old])
+    settings = Settings(discord_token="t", digest_channel_id=1, retention_days=30)
+
+    class _NoJudge:
+        def judge(self, item):
+            return None
+
+        def unload(self):
+            pass
+
+    run = build_run_digest(settings, s, collectors=[], judge_factory=_NoJudge,
+                           free_ram=lambda: 10_000)
+    run()
+    assert s.counts()["items"] == 0
+
+
+def test_second_digest_does_not_repost_items_or_releases():
+    s = _store()
+    settings = Settings(discord_token="t", digest_channel_id=1)
+
+    class Judge:
+        def judge(self, item):
+            return (8, 9, "useful. yes")
+
+        def unload(self):
+            pass
+
+    def collect():
+        return [
+            Item(url="https://x/tool", title="alice/tool", source="github_rising",
+                 engagement=50, context="c", fetched_at=utcnow_iso()),
+            Item(url="https://x/rel", title="ollama/ollama v9.9", source="github_release",
+                 engagement=1, context="notes", fetched_at=utcnow_iso()),
+        ]
+
+    run = build_run_digest(settings, s, collectors=[collect], judge_factory=Judge,
+                           free_ram=lambda: 9999)
+    first = run()
+    assert "alice/tool" in first and "ollama/ollama v9.9" in first
+    second = run()  # same items collected again: nothing new to report
+    assert "alice/tool" not in second
+    assert "ollama/ollama v9.9" not in second
+    assert second.startswith("no new items worth your time today")
+
+
+def test_run_exclusive_rejects_overlapping_run():
+    import threading
+
+    from devpulse.bot import BUSY_MESSAGE, run_exclusive
+
+    lock = threading.Lock()
+    assert run_exclusive(lock, lambda: "digest", wait=False) == "digest"
+    assert not lock.locked()
+    with lock:  # a run is in progress
+        assert run_exclusive(lock, lambda: "digest", wait=False) == BUSY_MESSAGE
+    assert run_exclusive(lock, lambda: 1 / 0, wait=True).startswith("daily run skipped")
+    assert not lock.locked()
+
+
+def test_post_digest_survives_send_failure_and_missing_channel():
+    import asyncio
+
+    import discord
+
+    from devpulse.bot import post_digest
+
+    class _Resp:
+        status = 403
+        reason = "Forbidden"
+
+    class BrokenChannel:
+        async def send(self, msg):
+            raise discord.Forbidden(_Resp(), "missing permissions")
+
+    class FakeClient:
+        def __init__(self, channel):
+            self.channel = channel
+
+        def get_channel(self, cid):
+            return self.channel
+
+        async def fetch_channel(self, cid):
+            raise discord.NotFound(_Resp(), "unknown channel")
+
+    assert asyncio.run(post_digest(FakeClient(BrokenChannel()), 1, "x")) is False
+    assert asyncio.run(post_digest(FakeClient(None), 1, "x")) is False
+
+    sent = []
+
+    class OkChannel:
+        async def send(self, msg):
+            sent.append(msg)
+
+    assert asyncio.run(post_digest(FakeClient(OkChannel()), 1, "y" * 3000)) is True
+    assert len(sent[0]) == 1999
+
+
+def test_bot_never_pings_from_item_text():
+    from devpulse.bot import build_bot
+
+    bot = build_bot(Settings(discord_token="t", digest_channel_id=1), _store(), lambda: "x")
+    mentions = bot.allowed_mentions
+    assert not mentions.everyone and not mentions.roles and not mentions.users
