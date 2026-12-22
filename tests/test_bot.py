@@ -239,3 +239,63 @@ def test_second_digest_does_not_repost_items_or_releases():
     assert "alice/tool" not in second
     assert "ollama/ollama v9.9" not in second
     assert second.startswith("no new items worth your time today")
+
+
+def test_run_exclusive_rejects_overlapping_run():
+    import threading
+
+    from devpulse.bot import BUSY_MESSAGE, run_exclusive
+
+    lock = threading.Lock()
+    assert run_exclusive(lock, lambda: "digest", wait=False) == "digest"
+    assert not lock.locked()
+    with lock:  # a run is in progress
+        assert run_exclusive(lock, lambda: "digest", wait=False) == BUSY_MESSAGE
+    assert run_exclusive(lock, lambda: 1 / 0, wait=True).startswith("daily run skipped")
+    assert not lock.locked()
+
+
+def test_post_digest_survives_send_failure_and_missing_channel():
+    import asyncio
+
+    import discord
+
+    from devpulse.bot import post_digest
+
+    class _Resp:
+        status = 403
+        reason = "Forbidden"
+
+    class BrokenChannel:
+        async def send(self, msg):
+            raise discord.Forbidden(_Resp(), "missing permissions")
+
+    class FakeClient:
+        def __init__(self, channel):
+            self.channel = channel
+
+        def get_channel(self, cid):
+            return self.channel
+
+        async def fetch_channel(self, cid):
+            raise discord.NotFound(_Resp(), "unknown channel")
+
+    assert asyncio.run(post_digest(FakeClient(BrokenChannel()), 1, "x")) is False
+    assert asyncio.run(post_digest(FakeClient(None), 1, "x")) is False
+
+    sent = []
+
+    class OkChannel:
+        async def send(self, msg):
+            sent.append(msg)
+
+    assert asyncio.run(post_digest(FakeClient(OkChannel()), 1, "y" * 3000)) is True
+    assert len(sent[0]) == 1999
+
+
+def test_bot_never_pings_from_item_text():
+    from devpulse.bot import build_bot
+
+    bot = build_bot(Settings(discord_token="t", digest_channel_id=1), _store(), lambda: "x")
+    mentions = bot.allowed_mentions
+    assert not mentions.everyone and not mentions.roles and not mentions.users

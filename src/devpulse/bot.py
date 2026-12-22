@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 
@@ -14,6 +16,8 @@ from .normalize import url_hash
 from .pipeline import run_pipeline
 from .settings import Settings
 from .store import Store
+
+log = logging.getLogger(__name__)
 
 
 def can_refresh(user_id: int, owner_id: int | None) -> bool:
@@ -33,6 +37,30 @@ def safe_run(run_digest: Callable[[], str]) -> str:
         return run_digest()
     except Exception as exc:
         return f"daily run skipped: {exc}"
+
+
+BUSY_MESSAGE = "a digest run is already in progress"
+
+
+def run_exclusive(lock: threading.Lock, run_digest: Callable[[], str], *, wait: bool) -> str:
+    """Run the digest unless another run holds `lock`; never raises."""
+    if not lock.acquire(blocking=wait):
+        return BUSY_MESSAGE
+    try:
+        return safe_run(run_digest)
+    finally:
+        lock.release()
+
+
+async def post_digest(client: discord.Client, channel_id: int, msg: str) -> bool:
+    """Send the digest to the configured channel; log and return False on failure."""
+    try:
+        channel = client.get_channel(channel_id) or await client.fetch_channel(channel_id)
+        await channel.send(msg[:1999])
+    except (discord.HTTPException, discord.InvalidData, AttributeError) as exc:
+        log.error("could not post digest to channel %s: %s", channel_id, exc)
+        return False
+    return True
 
 
 def _first_ready(state: dict[str, bool]) -> bool:
@@ -133,7 +161,9 @@ def build_run_digest(settings: Settings, store: Store,
 
 def build_bot(settings: Settings, store: Store, run_digest: Callable[[], str]) -> discord.Client:
     intents = discord.Intents.default()
-    bot = discord.Client(intents=intents)
+    # Titles and verdicts come from the internet: never let them ping @everyone or roles.
+    bot = discord.Client(intents=intents, allowed_mentions=discord.AllowedMentions.none())
+    run_lock = threading.Lock()  # /refresh and the scheduler must not run the pipeline twice
     tree = app_commands.CommandTree(bot)
 
     @tree.command(name="dig", description="Search stored verdicts by topic")
@@ -162,17 +192,18 @@ def build_bot(settings: Settings, store: Store, run_digest: Callable[[], str]) -
             await interaction.response.send_message(
                 "only the owner can run /refresh", ephemeral=True)
             return
+        if run_lock.locked():
+            await interaction.response.send_message(BUSY_MESSAGE, ephemeral=True)
+            return
         await interaction.response.send_message("collecting and judging...")
-        msg = await asyncio.to_thread(safe_run, run_digest)
+        msg = await asyncio.to_thread(run_exclusive, run_lock, run_digest, wait=False)
         await interaction.followup.send(msg[:1999])
 
     async def scheduler() -> None:
         while not bot.is_closed():
             await asyncio.sleep(seconds_until(settings.digest_time, datetime.now()))
-            msg = await asyncio.to_thread(safe_run, run_digest)
-            channel = bot.get_channel(settings.digest_channel_id)
-            if channel is not None:
-                await channel.send(msg[:1999])
+            msg = await asyncio.to_thread(run_exclusive, run_lock, run_digest, wait=True)
+            await post_digest(bot, settings.digest_channel_id, msg)
 
     state: dict[str, bool] = {}
 
