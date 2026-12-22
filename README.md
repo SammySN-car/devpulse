@@ -1,5 +1,7 @@
 # devpulse
 
+[![ci](https://github.com/SammySN-car/devpulse/actions/workflows/ci.yml/badge.svg)](https://github.com/SammySN-car/devpulse/actions/workflows/ci.yml)
+
 A Discord bot that gathers what is moving in tech - new releases, rising GitHub
 repos, Show HN posts, dev.to articles - and judges every item with an open-weight
 model (qwen2.5:7b) running **locally** through Ollama. Each day it posts one
@@ -18,7 +20,12 @@ subscription, nothing you fetch leaves the machine.
 2. Create a Discord application, invite the bot, copy the token
 3. `python -m pip install -e ".[dev]"`
 4. Copy `.env.example` to `.env` and fill in token, channel id, owner id, watchlist
+   (variables set in the real environment override `.env`, so a container can skip the file;
+   `DISCORD_BOT_TOKEN` and `DIGEST_CHANNEL_ID` are required)
 5. `devpulse` - the digest posts at DIGEST_TIME every day
+
+Each digest covers only what is new since the last run: items judged in this run and
+releases first seen in it. A day with nothing new posts `no new items worth your time today`.
 
 ## Commands
 
@@ -28,7 +35,7 @@ subscription, nothing you fetch leaves the machine.
 | `/sleeper` | top sleeper picks from the last 7 days |
 | `/releases` | recent watchlist releases |
 | `/status` | last run, store counts (items / judged / pending), judge health (Ollama reachable, model pulled) |
-| `/refresh` | owner-only: run a digest now |
+| `/refresh` | owner-only: run a digest now (refused while another run is in progress) |
 
 ## Optional settings
 
@@ -50,7 +57,8 @@ own circle.
 
 ## Development
 
-- `pytest` runs the hermetic suite (no network, no model)
+- `pytest` runs the hermetic suite (no network, no model); CI runs it with `ruff check .`
+  on Ubuntu and Windows for every push and pull request
 - `pytest -m live` hits real APIs and local Ollama (manual only)
 - `ruff check .` - lint
 
