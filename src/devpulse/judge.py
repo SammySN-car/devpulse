@@ -103,6 +103,19 @@ class OllamaJudge:
         log.warning("judge failed for %r: %s", item.title, last)
         return None
 
+    def health(self) -> str:
+        """One-line judge status: reachable, and whether the configured model is pulled."""
+        try:
+            with httpx.Client(transport=self._transport, timeout=5.0) as client:
+                resp = client.get(f"{self.base_url}/api/tags")
+                resp.raise_for_status()
+                names = {m.get("name") for m in resp.json().get("models", [])}
+        except (httpx.HTTPError, ValueError, AttributeError) as exc:
+            return f"judge unreachable at {self.base_url} ({type(exc).__name__})"
+        if self.model in names:
+            return f"judge ok ({self.model})"
+        return f"judge reachable, model {self.model} not pulled"
+
     def unload(self) -> None:
         with httpx.Client(transport=self._transport, timeout=60.0) as client:
             client.post(f"{self.base_url}/api/generate",

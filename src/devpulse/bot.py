@@ -41,12 +41,20 @@ def _first_ready(state: dict[str, bool]) -> bool:
     return True
 
 
+DIG_MAX_TOPIC = 100
+
+
 def cmd_dig(store: Store, topic: str) -> str:
-    rows = store.search(topic)
+    topic = topic.strip()
+    if not topic:
+        return "give a topic to search, e.g. /dig fastapi"
+    if len(topic) > DIG_MAX_TOPIC:
+        return f"topic too long (max {DIG_MAX_TOPIC} characters)"
+    rows = store.search(topic, limit=10)
     if not rows:
         return f"no stored verdicts match {topic!r}"
     lines = [f"results for {topic!r}:"]
-    for item, j in rows[:10]:
+    for item, j in rows:
         lines.append(f"- {item.title} [q {j.quality}] {j.verdict}")
     return "\n".join(lines)
 
@@ -70,13 +78,18 @@ def cmd_releases(store: Store) -> str:
         f"- {r.title}" + (f" {r.url}" if r.url else "") for r in releases)
 
 
-def cmd_status(store: Store) -> str:
+def cmd_status(store: Store, judge_health: Callable[[], str] | None = None) -> str:
     row = store.last_digest()
     if row is None:
-        return "no digest runs yet"
-    msg = f"last run: {row[4]}, {row[1]} scanned, {row[2]} judged"
-    if row[3]:
-        msg += f", skipped: {row[3]}"
+        msg = "no digest runs yet"
+    else:
+        msg = f"last run: {row[4]}, {row[1]} scanned, {row[2]} judged"
+        if row[3]:
+            msg += f", skipped: {row[3]}"
+    if judge_health is not None:
+        c = store.counts()
+        msg += (f"\nstore: {c['items']} items, {c['judged']} judged, {c['pending']} pending"
+                f"\n{judge_health()}")
     return msg
 
 
@@ -87,7 +100,7 @@ def build_run_digest(settings: Settings, store: Store,
                      guard_mb: int = 1500,
                      ) -> Callable[[], str]:
     def run() -> str:
-        factory = judge_factory or (lambda: OllamaJudge(settings.model))
+        factory = judge_factory or (lambda: OllamaJudge(settings.model, settings.ollama_url))
         stats = run_pipeline(store, judge_factory=factory, collectors=collectors,
                              token=settings.github_token, watchlist=settings.watchlist,
                              model=settings.model, free_ram=free_ram,
@@ -97,6 +110,8 @@ def build_run_digest(settings: Settings, store: Store,
             key=lambda pair: (pair[1].relevance, pair[1].quality),
             reverse=True,
         )[:5]
+        if settings.retention_days > 0:
+            store.prune(settings.retention_days)
         sleepers = store.sleepers()
         return compose_digest(
             date_str=str(datetime.now().date()),
@@ -130,7 +145,10 @@ def build_bot(settings: Settings, store: Store, run_digest: Callable[[], str]) -
 
     @tree.command(name="status", description="Last digest run and judge health")
     async def status_cmd(interaction: discord.Interaction) -> None:
-        await interaction.response.send_message(cmd_status(store)[:1999])
+        await interaction.response.defer()  # health probe can outlast the 3s reply window
+        health = OllamaJudge(settings.model, settings.ollama_url).health
+        msg = await asyncio.to_thread(cmd_status, store, health)
+        await interaction.followup.send(msg[:1999])
 
     @tree.command(name="refresh", description="Force a digest run now (owner only)")
     async def refresh_cmd(interaction: discord.Interaction) -> None:

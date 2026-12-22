@@ -155,3 +155,20 @@ def test_live_judgment_round_trip():
     judge.unload()
     assert 0 <= rel <= 10 and 0 <= qual <= 10
     assert isinstance(verdict, str) and verdict
+
+
+def _tags_judge(handler):
+    return OllamaJudge("qwen2.5:7b", transport=httpx.MockTransport(handler))
+
+
+def test_health_reports_model_present_missing_and_unreachable():
+    ok = _tags_judge(lambda r: httpx.Response(200, json={"models": [{"name": "qwen2.5:7b"}]}))
+    assert ok.health() == "judge ok (qwen2.5:7b)"
+    missing = _tags_judge(lambda r: httpx.Response(200, json={"models": [{"name": "llama3"}]}))
+    assert "not pulled" in missing.health()
+
+    def boom(request):
+        raise httpx.ConnectError("refused")
+
+    assert "unreachable" in _tags_judge(boom).health()
+    assert "unreachable" in _tags_judge(lambda r: httpx.Response(500)).health()

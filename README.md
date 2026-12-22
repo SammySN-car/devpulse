@@ -24,11 +24,21 @@ subscription, nothing you fetch leaves the machine.
 
 | Command | What it does |
 |---|---|
-| `/dig <topic>` | search stored verdicts |
+| `/dig <topic>` | search stored verdicts (literal substring, max 100 chars, top 10) |
 | `/sleeper` | top sleeper picks from the last 7 days |
 | `/releases` | recent watchlist releases |
-| `/status` | last run, counts, judge health |
+| `/status` | last run, store counts (items / judged / pending), judge health (Ollama reachable, model pulled) |
 | `/refresh` | owner-only: run a digest now |
+
+## Optional settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OLLAMA_URL` | `http://localhost:11434` | judge endpoint, e.g. a GPU box on your LAN |
+| `DEVPULSE_DB` | `devpulse.db` | SQLite file path |
+| `RETENTION_DAYS` | `0` | after each run, delete items (and verdicts) fetched more than N days ago; `0` keeps everything |
+
+Malformed integer settings fail at startup with the variable name in the error.
 
 ## Roadmap
 
