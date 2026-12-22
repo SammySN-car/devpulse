@@ -1,11 +1,9 @@
-# src/devpulse/composer.py
 from __future__ import annotations
 
 from .models import Item, Judgment
 from .pipeline import DigestStats
 from .scoring import is_sleeper_eligible
 
-DISCORD_LIMIT = 2000
 MAX_MESSAGE = 1900  # headroom below the Discord limit
 TITLE_CAP = 150
 VERDICT_CAP = 300

@@ -1,4 +1,3 @@
-# src/devpulse/collectors/devto.py
 from __future__ import annotations
 
 import httpx

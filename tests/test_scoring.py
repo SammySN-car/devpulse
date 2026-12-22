@@ -1,4 +1,3 @@
-# tests/test_scoring.py
 from devpulse.scoring import is_sleeper_eligible, sleeper_score
 
 

@@ -1,4 +1,3 @@
-# tests/test_store.py
 import threading
 
 from devpulse.models import Item, Judgment, utcnow_iso

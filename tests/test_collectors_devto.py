@@ -1,4 +1,3 @@
-# tests/test_collectors_devto.py
 import json
 from pathlib import Path
 

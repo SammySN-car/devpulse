@@ -1,4 +1,3 @@
-# src/devpulse/main.py
 from .bot import build_bot, build_run_digest
 from .settings import load_settings
 from .store import Store

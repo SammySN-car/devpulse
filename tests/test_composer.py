@@ -1,4 +1,3 @@
-# tests/test_composer.py
 import re
 
 from devpulse.composer import compose_digest

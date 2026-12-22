@@ -1,4 +1,3 @@
-# tests/test_pipeline.py
 import httpx
 
 from devpulse.judge import OllamaJudge

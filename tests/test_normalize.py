@@ -1,4 +1,3 @@
-# tests/test_normalize.py
 from devpulse.models import Item
 from devpulse.normalize import engagement_percentile, normalize_url, url_hash
 

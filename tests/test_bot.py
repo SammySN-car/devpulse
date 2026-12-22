@@ -1,4 +1,3 @@
-# tests/test_bot.py
 from datetime import datetime
 
 from devpulse.bot import (

@@ -1,4 +1,3 @@
-# src/devpulse/pipeline.py
 from __future__ import annotations
 
 import time
@@ -8,7 +7,7 @@ from dataclasses import dataclass
 from .collectors.devto import collect_articles
 from .collectors.github import collect_releases, collect_rising
 from .collectors.hackernews import collect_show_hn, collect_top
-from .judge import OllamaJudge, batch_judge, free_ram_mb
+from .judge import PROMPT_VERSION, OllamaJudge, batch_judge, free_ram_mb
 from .models import Item, Judgment, utcnow_iso
 from .normalize import engagement_percentile, url_hash
 from .store import Store
@@ -52,7 +51,6 @@ def run_pipeline(
         except Exception:
             continue  # source isolation: one failure never aborts the run
 
-    # dedupe across sources by url identity
     unique: dict[str, Item] = {}
     for item in raw:
         if item.url:
@@ -83,7 +81,7 @@ def run_pipeline(
         store.save_judgment(Judgment(
             url_hash=url_hash(item.url),
             relevance=relevance, quality=quality, verdict=verdict,
-            model=model, prompt_version="v3.1",
+            model=model, prompt_version=PROMPT_VERSION,
             judged_at=utcnow_iso(),
         ))
     stats = DigestStats(scanned=len(items), judged=len(results),

@@ -1,4 +1,3 @@
-# tests/test_judge.py
 import json
 
 import httpx

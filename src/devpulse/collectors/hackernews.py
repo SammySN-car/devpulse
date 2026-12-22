@@ -1,4 +1,3 @@
-# src/devpulse/collectors/hackernews.py
 from __future__ import annotations
 
 from urllib.parse import urlparse

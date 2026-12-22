@@ -1,4 +1,3 @@
-# src/devpulse/store.py
 from __future__ import annotations
 
 import sqlite3
@@ -80,18 +79,16 @@ class Store:
             self.conn.commit()
 
     def judged_rows(self, since_days: int = 7) -> list[tuple[Item, Judgment]]:
-        with self._lock:
-            return self._joined("j.status = 'ok'", since_days)
+        return self._joined("j.status = 'ok'", since_days)
 
     def sleepers(self, since_days: int = 7) -> list[tuple[Item, Judgment]]:
-        with self._lock:
-            return self._joined(
-                "j.status = 'ok' AND j.quality >= ? AND i.engagement_pct <= ?"
-                " AND i.source <> 'github_release'",
-                since_days,
-                params=(SLEEPER_MIN_QUALITY, SLEEPER_MAX_ENGAGEMENT_PCT),
-                order="j.quality * (1.0 - i.engagement_pct) DESC, i.engagement ASC",
-            )
+        return self._joined(
+            "j.status = 'ok' AND j.quality >= ? AND i.engagement_pct <= ?"
+            " AND i.source <> 'github_release'",
+            since_days,
+            params=(SLEEPER_MIN_QUALITY, SLEEPER_MAX_ENGAGEMENT_PCT),
+            order="j.quality * (1.0 - i.engagement_pct) DESC, i.engagement ASC",
+        )
 
     def releases(self, limit: int = 10) -> list[Item]:
         with self._lock:
@@ -103,11 +100,10 @@ class Store:
 
     def search(self, term: str) -> list[tuple[Item, Judgment]]:
         like = f"%{term}%"
-        with self._lock:
-            return self._joined(
-                "j.status = 'ok' AND (i.title LIKE ? OR i.context LIKE ?)",
-                since_days=None, params=(like, like),
-            )
+        return self._joined(
+            "j.status = 'ok' AND (i.title LIKE ? OR i.context LIKE ?)",
+            since_days=None, params=(like, like),
+        )
 
     def last_digest(self) -> tuple | None:
         with self._lock:

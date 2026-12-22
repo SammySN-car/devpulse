@@ -1,4 +1,3 @@
-# src/devpulse/scoring.py
 from __future__ import annotations
 
 SLEEPER_MIN_QUALITY = 7
