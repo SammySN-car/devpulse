@@ -101,3 +101,36 @@ def test_invalid_integer_env_names_the_key(tmp_path, line, key):
     env.write_text(f"DISCORD_BOT_TOKEN=t\nDIGEST_CHANNEL_ID=1\n{line}\n", encoding="utf-8")
     with pytest.raises(ValueError, match=key):
         load_settings(str(env))
+
+
+def test_real_environment_works_without_env_file(tmp_path, monkeypatch):
+    # A container/systemd deploy sets variables directly; loading used to wipe them.
+    monkeypatch.setenv("DISCORD_BOT_TOKEN", "from-env")
+    monkeypatch.setenv("DIGEST_CHANNEL_ID", "99")
+    s = load_settings(str(tmp_path / "missing.env"))
+    assert s.discord_token == "from-env"
+    assert s.digest_channel_id == 99
+
+
+def test_environment_overrides_env_file_and_is_not_mutated(tmp_path, monkeypatch):
+    import os
+
+    env = tmp_path / ".env"
+    env.write_text("DISCORD_BOT_TOKEN=file\nDIGEST_CHANNEL_ID=1\nMODEL=llama3\n", encoding="utf-8")
+    monkeypatch.setenv("MODEL", "qwen3:8b")
+    s = load_settings(str(env))
+    assert s.discord_token == "file"
+    assert s.model == "qwen3:8b"
+    assert "DIGEST_CHANNEL_ID" not in os.environ
+
+
+@pytest.mark.parametrize("body, key", [
+    ("DIGEST_CHANNEL_ID=1\n", "DISCORD_BOT_TOKEN"),
+    ("DISCORD_BOT_TOKEN=t\n", "DIGEST_CHANNEL_ID"),
+    ("DISCORD_BOT_TOKEN=t\nDIGEST_CHANNEL_ID=0\n", "DIGEST_CHANNEL_ID"),
+])
+def test_missing_required_settings_fail_at_startup(tmp_path, body, key):
+    env = tmp_path / ".env"
+    env.write_text(body, encoding="utf-8")
+    with pytest.raises(ValueError, match=key):
+        load_settings(str(env))
