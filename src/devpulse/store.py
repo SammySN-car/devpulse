@@ -114,11 +114,10 @@ class Store:
     def search(self, term: str, limit: int | None = None) -> list[tuple[Item, Judgment]]:
         """Substring match on title/context; `%` and `_` in `term` match literally."""
         like = f"%{_escape_like(term)}%"
-        rows = self._joined(
+        return self._joined(
             "j.status = 'ok' AND (i.title LIKE ? ESCAPE '\\' OR i.context LIKE ? ESCAPE '\\')",
-            since_days=None, params=(like, like),
+            since_days=None, params=(like, like), limit=limit,
         )
-        return rows if limit is None else rows[:limit]
 
     def counts(self) -> dict[str, int]:
         with self._lock:
@@ -164,7 +163,8 @@ class Store:
             self.conn.commit()
 
     def _joined(self, where: str, since_days: int | None, params: tuple = (),
-                order: str = "j.quality DESC, i.engagement ASC") -> list:
+                order: str = "j.quality DESC, i.engagement ASC",
+                limit: int | None = None) -> list:
         with self._lock:
             sql = (
                 "SELECT i.*, j.relevance, j.quality, j.verdict, j.model, j.prompt_version,"
@@ -177,6 +177,9 @@ class Store:
                 sql += " AND j.judged_at >= ?"
                 args.append(cutoff)
             sql += f" ORDER BY {order}"
+            if limit is not None:
+                sql += " LIMIT ?"
+                args.append(limit)
             rows = self.conn.execute(sql, args).fetchall()
         return [(_item_from_row(r), _judgment_from_row(r)) for r in rows]
 
