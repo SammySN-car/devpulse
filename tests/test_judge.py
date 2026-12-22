@@ -172,3 +172,34 @@ def test_health_reports_model_present_missing_and_unreachable():
 
     assert "unreachable" in _tags_judge(boom).health()
     assert "unreachable" in _tags_judge(lambda r: httpx.Response(500)).health()
+
+
+def test_judge_treats_non_object_reply_as_failure():
+    # Ollama (or a proxy in front of it) answering with a JSON list used to raise
+    # TypeError out of judge() and abort the whole batch.
+    def handler(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content).get("keep_alive") == 0:
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json=["unexpected"])
+
+    judge = OllamaJudge(model="qwen2.5:7b", transport=httpx.MockTransport(handler))
+    assert judge.judge(_item()) is None
+
+
+def test_batch_keeps_earlier_results_when_one_item_raises():
+    class FlakyJudge:
+        unloaded = False
+
+        def judge(self, item):
+            if item.title == "bad":
+                raise RuntimeError("boom")
+            return (7, 7, "fine")
+
+        def unload(self):
+            FlakyJudge.unloaded = True
+
+    results, skipped = batch_judge([_item("a"), _item("bad"), _item("c")],
+                                   FlakyJudge(), free_ram=lambda: 9999)
+    assert [i.title for i, _ in results] == ["a", "c"]
+    assert skipped is None
+    assert FlakyJudge.unloaded

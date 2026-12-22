@@ -98,7 +98,7 @@ class OllamaJudge:
                     )
                     resp.raise_for_status()
                     return parse_judgment(resp.json()["response"])
-            except (httpx.HTTPError, KeyError, ValueError) as exc:
+            except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
                 last = exc
         log.warning("judge failed for %r: %s", item.title, last)
         return None
@@ -141,7 +141,11 @@ def batch_judge(
             if free_ram() < guard_mb:
                 skipped = "judge unavailable (free RAM below guard)"
                 break
-            parsed = judge.judge(item)
+            try:
+                parsed = judge.judge(item)
+            except Exception as exc:  # one bad item must not discard the batch
+                log.warning("judge raised for %r: %s", item.title, exc)
+                parsed = None
             if parsed is not None:
                 results.append((item, parsed))
         if skipped is None and not results:
