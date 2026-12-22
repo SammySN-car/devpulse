@@ -126,3 +126,50 @@ def test_concurrent_writers_have_exact_row_count(tmp_path):
     assert errors == []
     total = store.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
     assert total == 2 * per_writer
+
+
+def test_init_schema_creates_lookup_indexes():
+    s = Store()
+    s.init_schema()
+    names = {r[0] for r in s.conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert {"idx_judgments_judged_at", "idx_items_source_fetched"} <= names
+    s.init_schema()  # idempotent
+
+
+def test_search_treats_like_wildcards_literally_and_limits():
+    s = Store()
+    s.init_schema()
+    s.insert_items([_item("https://a/1", title="100% coverage"),
+                    _item("https://a/2", title="snake_case tips"),
+                    _item("https://a/3", title="snakeXcase")])
+    for _ in range(3):
+        _judge(s, 8)
+    assert [it.title for it, _j in s.search("100%")] == ["100% coverage"]
+    assert [it.title for it, _j in s.search("snake_case")] == ["snake_case tips"]
+    assert len(s.search("a", limit=2)) == 2
+
+
+def test_counts_reports_items_judged_pending():
+    s = Store()
+    s.init_schema()
+    assert s.counts() == {"items": 0, "judged": 0, "pending": 0}
+    s.insert_items([_item("https://a/1"), _item("https://a/2")])
+    _judge(s, 8)
+    assert s.counts() == {"items": 2, "judged": 1, "pending": 1}
+
+
+def test_prune_removes_old_items_and_their_judgments():
+    s = Store()
+    s.init_schema()
+    old = _item("https://a/old")
+    old.fetched_at = "2020-01-01T00:00:00+00:00"
+    fresh = _item("https://a/fresh")
+    fresh.fetched_at = utcnow_iso()
+    s.insert_items([old, fresh])
+    _judge(s, 8)
+    _judge(s, 8)
+    s.record_digest(2, 2, None)
+    assert s.prune(30) == 1
+    assert s.counts() == {"items": 1, "judged": 1, "pending": 0}
+    assert s.last_digest() is not None
+    assert s.prune(30) == 0

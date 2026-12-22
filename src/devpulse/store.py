@@ -36,7 +36,13 @@ CREATE TABLE IF NOT EXISTS digests (
   judged_count INTEGER NOT NULL,
   skipped_reason TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_judgments_judged_at ON judgments(judged_at);
+CREATE INDEX IF NOT EXISTS idx_items_source_fetched ON items(source, fetched_at);
 """
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class Store:
@@ -98,12 +104,38 @@ class Store:
             ).fetchall()
         return [_item_from_row(r) for r in rows]
 
-    def search(self, term: str) -> list[tuple[Item, Judgment]]:
-        like = f"%{term}%"
-        return self._joined(
-            "j.status = 'ok' AND (i.title LIKE ? OR i.context LIKE ?)",
+    def search(self, term: str, limit: int | None = None) -> list[tuple[Item, Judgment]]:
+        """Substring match on title/context; `%` and `_` in `term` match literally."""
+        like = f"%{_escape_like(term)}%"
+        rows = self._joined(
+            "j.status = 'ok' AND (i.title LIKE ? ESCAPE '\\' OR i.context LIKE ? ESCAPE '\\')",
             since_days=None, params=(like, like),
         )
+        return rows if limit is None else rows[:limit]
+
+    def counts(self) -> dict[str, int]:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT (SELECT COUNT(*) FROM items) AS items,"
+                " (SELECT COUNT(*) FROM judgments) AS judged"
+            ).fetchone()
+        return {"items": row["items"], "judged": row["judged"],
+                "pending": row["items"] - row["judged"]}
+
+    def prune(self, older_than_days: int) -> int:
+        """Delete items (and their judgments) fetched more than N days ago.
+
+        Returns the number of items removed. Digest history is kept.
+        """
+        cutoff = (datetime.now(UTC) - timedelta(days=older_than_days)).isoformat()
+        with self._lock:
+            self.conn.execute(
+                "DELETE FROM judgments WHERE url_hash IN"
+                " (SELECT url_hash FROM items WHERE fetched_at < ?)", (cutoff,))
+            removed = self.conn.execute(
+                "DELETE FROM items WHERE fetched_at < ?", (cutoff,)).rowcount
+            self.conn.commit()
+        return removed
 
     def last_digest(self) -> tuple | None:
         with self._lock:
