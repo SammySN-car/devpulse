@@ -56,15 +56,22 @@ class Store:
             self.conn.executescript(SCHEMA)
             self.conn.commit()
 
-    def insert_items(self, items: list[Item]) -> None:
+    def insert_items(self, items: list[Item]) -> set[str]:
+        """Insert items not seen before; return the url hashes that were new."""
+        new: set[str] = set()
         with self._lock:
-            self.conn.executemany(
-                "INSERT OR IGNORE INTO items (url_hash, url, title, source, engagement,"
-                " engagement_pct, context, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [(url_hash(i.url), i.url, i.title, i.source, i.engagement,
-                  i.engagement_pct, i.context, i.fetched_at) for i in items],
-            )
+            for i in items:
+                h = url_hash(i.url)
+                cur = self.conn.execute(
+                    "INSERT OR IGNORE INTO items (url_hash, url, title, source, engagement,"
+                    " engagement_pct, context, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (h, i.url, i.title, i.source, i.engagement,
+                     i.engagement_pct, i.context, i.fetched_at),
+                )
+                if cur.rowcount:
+                    new.add(h)
             self.conn.commit()
+        return new
 
     def items_missing_judgment(self) -> list[tuple[str, Item]]:
         with self._lock:

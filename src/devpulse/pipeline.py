@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .collectors.devto import collect_articles
 from .collectors.github import collect_releases, collect_rising
@@ -19,6 +19,8 @@ class DigestStats:
     judged: int
     skipped_reason: str | None
     minutes: float
+    new_hashes: frozenset[str] = field(default_factory=frozenset)  # first seen this run
+    judged_hashes: frozenset[str] = field(default_factory=frozenset)  # judged this run
 
 
 def _default_chain(token: str | None, watchlist: Sequence[str]) -> list[Callable[[], list[Item]]]:
@@ -65,13 +67,14 @@ def run_pipeline(
         item.engagement_pct = engagement_percentile(
             item.engagement, by_source[item.source])
 
-    store.insert_items(items)
+    new_hashes = frozenset(store.insert_items(items))
     pending = [item for _h, item in store.items_missing_judgment()]
 
     if not pending:
         stats = DigestStats(scanned=len(items), judged=0,
                             skipped_reason="no new items",
-                            minutes=(time.monotonic() - started) / 60)
+                            minutes=(time.monotonic() - started) / 60,
+                            new_hashes=new_hashes)
         store.record_digest(stats.scanned, stats.judged, stats.skipped_reason)
         return stats
 
@@ -86,6 +89,8 @@ def run_pipeline(
         ))
     stats = DigestStats(scanned=len(items), judged=len(results),
                         skipped_reason=skipped,
-                        minutes=(time.monotonic() - started) / 60)
+                        minutes=(time.monotonic() - started) / 60,
+                        new_hashes=new_hashes,
+                        judged_hashes=frozenset(url_hash(item.url) for item, _ in results))
     store.record_digest(stats.scanned, stats.judged, stats.skipped_reason)
     return stats

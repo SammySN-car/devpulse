@@ -10,6 +10,7 @@ from discord import app_commands
 from .composer import compose_digest
 from .judge import OllamaJudge, free_ram_mb
 from .models import Item
+from .normalize import url_hash
 from .pipeline import run_pipeline
 from .settings import Settings
 from .store import Store
@@ -105,19 +106,24 @@ def build_run_digest(settings: Settings, store: Store,
                              token=settings.github_token, watchlist=settings.watchlist,
                              model=settings.model, free_ram=free_ram,
                              guard_mb=guard_mb)
+        # Only what this run judged or first saw goes in the digest; the 7-day
+        # window used by /sleeper would repost the same items every day.
         ranked = sorted(
-            (pair for pair in store.judged_rows() if pair[0].source != "github_release"),
+            (pair for pair in store.judged_rows(since_days=1)
+             if pair[0].source != "github_release" and pair[1].url_hash in stats.judged_hashes),
             key=lambda pair: (pair[1].relevance, pair[1].quality),
             reverse=True,
         )[:5]
+        sleepers = [pair for pair in store.sleepers(since_days=1)
+                    if pair[1].url_hash in stats.judged_hashes]
+        releases = [r for r in store.releases() if url_hash(r.url) in stats.new_hashes]
         if settings.retention_days > 0:
             store.prune(settings.retention_days)
-        sleepers = store.sleepers()
         return compose_digest(
             date_str=str(datetime.now().date()),
             top=ranked,
             sleeper=sleepers[0] if sleepers else None,
-            releases=store.releases(),
+            releases=releases,
             stats=stats,
             model=settings.model,
         )

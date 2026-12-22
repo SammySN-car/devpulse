@@ -210,3 +210,32 @@ def test_build_run_digest_prunes_when_retention_set():
                            free_ram=lambda: 10_000)
     run()
     assert s.counts()["items"] == 0
+
+
+def test_second_digest_does_not_repost_items_or_releases():
+    s = _store()
+    settings = Settings(discord_token="t", digest_channel_id=1)
+
+    class Judge:
+        def judge(self, item):
+            return (8, 9, "useful. yes")
+
+        def unload(self):
+            pass
+
+    def collect():
+        return [
+            Item(url="https://x/tool", title="alice/tool", source="github_rising",
+                 engagement=50, context="c", fetched_at=utcnow_iso()),
+            Item(url="https://x/rel", title="ollama/ollama v9.9", source="github_release",
+                 engagement=1, context="notes", fetched_at=utcnow_iso()),
+        ]
+
+    run = build_run_digest(settings, s, collectors=[collect], judge_factory=Judge,
+                           free_ram=lambda: 9999)
+    first = run()
+    assert "alice/tool" in first and "ollama/ollama v9.9" in first
+    second = run()  # same items collected again: nothing new to report
+    assert "alice/tool" not in second
+    assert "ollama/ollama v9.9" not in second
+    assert second.startswith("no new items worth your time today")
