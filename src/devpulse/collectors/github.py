@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import httpx
 
-from ..models import Item, utcnow_iso
+from ..models import Item, as_int, utcnow_iso
 
 API = "https://api.github.com"
 
@@ -37,14 +37,16 @@ def collect_rising(min_stars: int = 20, since_days: int = 7, token: str | None =
     if not isinstance(data, dict):
         return []
     out = []
-    for repo in data.get("items", []):
+    for repo in data.get("items") or []:
+        if not isinstance(repo, dict):
+            continue
         desc = repo.get("description") or "(no description provided)"
         lang = repo.get("language") or "unknown"
         out.append(Item(
             url=repo.get("html_url", ""),
             title=repo.get("full_name", ""),
             source="github_rising",
-            engagement=int(repo.get("stargazers_count") or 0),
+            engagement=as_int(repo.get("stargazers_count")),
             context=f"description: {desc[:200]} | language: {lang}",
             fetched_at=utcnow_iso(),
         ))
@@ -66,6 +68,8 @@ def collect_releases(watchlist: Sequence[str], token: str | None = None,
         for rel in data:
             if taken >= per_repo_cap:
                 break
+            if not isinstance(rel, dict):
+                continue
             try:
                 created = datetime.fromisoformat(
                     str(rel.get("created_at", "")).replace("Z", "+00:00"))

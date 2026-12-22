@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import httpx
 
-from ..models import Item, utcnow_iso
+from ..models import Item, as_int, utcnow_iso
 
 API = "https://dev.to/api/articles"
 
@@ -20,12 +20,14 @@ def collect_articles(limit: int = 8, transport: httpx.BaseTransport | None = Non
         return []
     out = []
     for art in data[:limit]:
+        if not isinstance(art, dict):
+            continue
         desc = art.get("description") or "(no description)"
         out.append(Item(
             url=art.get("url", ""),
             title=art.get("title", ""),
             source="devto",
-            engagement=int(art.get("public_reactions_count") or 0),
+            engagement=as_int(art.get("public_reactions_count")),
             context=f"published {art.get('published_at', '')} | {desc[:200]}",
             fetched_at=utcnow_iso(),
         ))

@@ -27,5 +27,13 @@ class Judgment:
     judged_at: str = ""
 
 
+def as_int(value: object) -> int:
+    """Best-effort count from an API field; anything unparseable counts as 0."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def utcnow_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")

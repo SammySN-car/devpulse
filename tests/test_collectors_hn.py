@@ -32,3 +32,14 @@ def test_top_parses():
 def test_returns_empty_on_504():
     assert collect_show_hn(transport=_transport("hn_show.json", 504)) == []
     assert collect_top(transport=_transport("hn_top.json", 504)) == []
+
+
+def test_one_malformed_hit_does_not_drop_the_source():
+    payload = {"hits": [
+        {"title": "bad points", "url": "https://a.example/1", "points": "n/a"},
+        "not-an-object",
+        {"title": "fine", "url": "https://b.example/2", "points": 12},
+    ]}
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+    items = collect_top(transport=transport)
+    assert [(i.title, i.engagement) for i in items] == [("bad points", 0), ("fine", 12)]

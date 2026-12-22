@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -11,6 +12,8 @@ from .judge import PROMPT_VERSION, OllamaJudge, batch_judge, free_ram_mb
 from .models import Item, Judgment, utcnow_iso
 from .normalize import engagement_percentile, url_hash
 from .store import Store
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -50,8 +53,8 @@ def run_pipeline(
     for collect in chain:
         try:
             raw.extend(collect())
-        except Exception:
-            continue  # source isolation: one failure never aborts the run
+        except Exception:  # source isolation: one failure never aborts the run
+            log.exception("collector %s failed", getattr(collect, "__name__", collect))
 
     unique: dict[str, Item] = {}
     for item in raw:
