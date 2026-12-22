@@ -1,13 +1,15 @@
-# src/devpulse/judge.py
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 
 import httpx
 import psutil
 
 from .models import Item
+
+log = logging.getLogger(__name__)
 
 PROMPT_VERSION = "v3.1"
 OLLAMA_URL = "http://localhost:11434"
@@ -98,7 +100,7 @@ class OllamaJudge:
                     return parse_judgment(resp.json()["response"])
             except (httpx.HTTPError, KeyError, ValueError) as exc:
                 last = exc
-        print(f"judge failed for {item.title!r}: {last}")
+        log.warning("judge failed for %r: %s", item.title, last)
         return None
 
     def unload(self) -> None:
@@ -136,4 +138,4 @@ def batch_judge(
         try:
             judge.unload()
         except Exception as exc:
-            print(f"judge unload failed: {exc}")
+            log.warning("judge unload failed: %s", exc)
