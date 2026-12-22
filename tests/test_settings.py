@@ -66,3 +66,38 @@ def test_is_frozen():
     s = Settings(discord_token="t", digest_channel_id=1)
     with pytest.raises(FrozenInstanceError):
         s.discord_token = "other"  # type: ignore[misc]
+
+
+def test_new_env_defaults(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("DISCORD_BOT_TOKEN=t\nDIGEST_CHANNEL_ID=1\n", encoding="utf-8")
+    s = load_settings(str(env))
+    assert s.ollama_url == "http://localhost:11434"
+    assert s.db_path == "devpulse.db"
+    assert s.retention_days == 0
+
+
+def test_new_env_overrides(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "DISCORD_BOT_TOKEN=t\nDIGEST_CHANNEL_ID=1\n"
+        "OLLAMA_URL=http://gpu-box:11434/\nDEVPULSE_DB=/data/dp.db\nRETENTION_DAYS=30\n",
+        encoding="utf-8",
+    )
+    s = load_settings(str(env))
+    assert s.ollama_url == "http://gpu-box:11434"
+    assert s.db_path == "/data/dp.db"
+    assert s.retention_days == 30
+
+
+@pytest.mark.parametrize("line, key", [
+    ("DIGEST_CHANNEL_ID=general", "DIGEST_CHANNEL_ID"),
+    ("DISCORD_OWNER_ID=me", "DISCORD_OWNER_ID"),
+    ("RETENTION_DAYS=month", "RETENTION_DAYS"),
+    ("RETENTION_DAYS=-1", "RETENTION_DAYS"),
+])
+def test_invalid_integer_env_names_the_key(tmp_path, line, key):
+    env = tmp_path / ".env"
+    env.write_text(f"DISCORD_BOT_TOKEN=t\nDIGEST_CHANNEL_ID=1\n{line}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=key):
+        load_settings(str(env))

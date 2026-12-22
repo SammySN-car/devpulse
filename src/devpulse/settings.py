@@ -16,6 +16,9 @@ _ENV_KEYS = (
     "WATCHLIST",
     "GITHUB_TOKEN",
     "DISCORD_OWNER_ID",
+    "OLLAMA_URL",
+    "DEVPULSE_DB",
+    "RETENTION_DAYS",
 )
 
 
@@ -28,6 +31,19 @@ class Settings:
     watchlist: tuple[str, ...] = ()
     github_token: str | None = None
     owner_id: int | None = None
+    ollama_url: str = "http://localhost:11434"
+    db_path: str = "devpulse.db"
+    retention_days: int = 0
+
+
+def _env_int(key: str, default: int | None) -> int | None:
+    raw = os.environ.get(key, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"{key} must be an integer, got {raw!r}") from None
 
 
 def load_settings(env_path: str = ".env") -> Settings:
@@ -39,13 +55,18 @@ def load_settings(env_path: str = ".env") -> Settings:
         raise ValueError(f"DIGEST_TIME must be HH:MM, got {digest_time!r}")
     raw = os.environ.get("WATCHLIST", "")
     watchlist = tuple(p.strip() for p in raw.split(",") if p.strip())
-    owner = os.environ.get("DISCORD_OWNER_ID", "").strip()
+    retention_days = _env_int("RETENTION_DAYS", 0)
+    if retention_days < 0:
+        raise ValueError(f"RETENTION_DAYS must be >= 0, got {retention_days}")
     return Settings(
         discord_token=os.environ.get("DISCORD_BOT_TOKEN", ""),
-        digest_channel_id=int(os.environ.get("DIGEST_CHANNEL_ID", "0") or 0),
+        digest_channel_id=_env_int("DIGEST_CHANNEL_ID", 0),
         digest_time=digest_time,
         model=os.environ.get("MODEL", "qwen2.5:7b"),
         watchlist=watchlist,
         github_token=os.environ.get("GITHUB_TOKEN", "").strip() or None,
-        owner_id=int(owner) if owner else None,
+        owner_id=_env_int("DISCORD_OWNER_ID", None),
+        ollama_url=os.environ.get("OLLAMA_URL", "").strip().rstrip("/") or "http://localhost:11434",
+        db_path=os.environ.get("DEVPULSE_DB", "").strip() or "devpulse.db",
+        retention_days=retention_days,
     )
